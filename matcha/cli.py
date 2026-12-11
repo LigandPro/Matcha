@@ -6,7 +6,6 @@ Example:
 from __future__ import annotations
 
 import copy
-import errno
 import json
 import os
 import shutil
@@ -324,6 +323,7 @@ def _print_usage_and_exit() -> None:
   --gpus TEXT              Multi-GPU ids for batch mode, e.g. 2,3
   --n-samples INT          Poses per ligand (default: 20)
   --scorer TEXT            gnina / custom / none (default: gnina)
+  --gnina-workers INT      Concurrent GNINA processes in batch mode (default: 10)
   --autobox-ligand PATH   Box center from reference ligand
   --center-x/y/z FLOAT    Manual box center (Å)
   --overwrite              Overwrite existing run
@@ -364,7 +364,7 @@ def run_matcha(
     scorer_path: Optional[Path] = typer.Option(None, "--scorer-path", help="Path to gnina binary or custom scorer script."),
     scorer_minimize: bool = typer.Option(True, "--scorer-minimize/--no-scorer-minimize", help="Minimize poses during scoring (gnina)."),
     gnina_batch_mode: str = typer.Option("per-ligand", "--gnina-batch-mode", help="GNINA scoring mode for batch runs (currently only per-ligand)."),
-    physical_only: bool = typer.Option(False, "--physical-only/--keep-all-poses", help="Keep only PoseBusters-passing poses in outputs (default: False)."),
+    gnina_workers: int = typer.Option(10, "--gnina-workers", help="Maximum concurrent GNINA processes in batch mode (default: 4)."),
 ) -> None:
     if out is None:
         _print_usage_and_exit()
@@ -374,6 +374,9 @@ def run_matcha(
 
     if n_samples < 1:
         console.print("[bold red]Error:[/bold red] --n-samples must be >= 1")
+        raise typer.Exit(code=1)
+    if gnina_workers < 1:
+        console.print("[bold red]Error:[/bold red] --gnina-workers must be >= 1")
         raise typer.Exit(code=1)
 
     # Lazy imports — heavy libraries loaded only when actually running docking.
@@ -386,7 +389,7 @@ def run_matcha(
     from matcha.utils.esm_utils import compute_esm_embeddings, compute_sequences
     from matcha.utils.inference_utils import run_v2_inference_pipeline, compute_fast_filters_from_sdf
     from matcha.utils.multigpu import parse_gpus, run_multigpu_batch
-    from matcha.scoring import create_scorer
+    from matcha.scoring import create_scorer, get_composite_score
     from matcha.utils.device import resolve_device
     import torch
 
@@ -547,7 +550,7 @@ def run_matcha(
             scorer_path=scorer_path,
             scorer_minimize=scorer_minimize,
             gnina_batch_mode=gnina_batch_mode,
-            physical_only=physical_only,
+            gnina_workers=gnina_workers,
         )
         total_sec = time.perf_counter() - run_timer_start
         _write_json(
@@ -651,27 +654,6 @@ def run_matcha(
     )
     inference_sec = time.perf_counter() - inference_start
 
-    def _read_scored_sdf_affinity(sdf_path: Path) -> List[float]:
-        """Read minimizedAffinity values from a GNINA-scored SDF file (one value per pose)."""
-        if sdf_path is None or not sdf_path.exists():
-            return []
-        scores = []
-        suppl = Chem.SDMolSupplier(str(sdf_path), removeHs=False, sanitize=False)
-        for mol in suppl:
-            if mol is None:
-                scores.append(float("inf"))
-                continue
-            for prop in ("minimizedAffinity", "Affinity"):
-                if mol.HasProp(prop):
-                    try:
-                        scores.append(float(mol.GetProp(prop)))
-                        break
-                    except (ValueError, TypeError):
-                        continue
-            else:
-                scores.append(float("inf"))
-        return scores
-
     preds_root = Path(conf.inference_results_folder) / run_name
     dataset_name = 'any_conf'
 
@@ -686,10 +668,14 @@ def run_matcha(
                                    minimize=scorer_minimize)
             sdf_input = preds_root / dataset_name / "sdf_predictions"
             filters_path = preds_root / dataset_name / "filters_results_minimized.json"
+            score_kwargs = {}
             if scorer_type.startswith("gnina") and batch_mode:
                 if gnina_batch_mode != "per-ligand":
                     raise typer.BadParameter("--gnina-batch-mode currently supports only 'per-ligand'")
-            scorer.score_poses(str(receptor), str(sdf_input), str(sdf_scored), device=cuda_device_idx)
+                score_kwargs["workers"] = gnina_workers
+            scorer.score_poses(
+                str(receptor), str(sdf_input), str(sdf_scored), device=cuda_device_idx, **score_kwargs
+            )
             compute_fast_filters_from_sdf(conf, run_name, sdf_type='minimized', n_preds_to_use=n_samples)
             scorer.select_top_poses(str(sdf_scored), str(best_scored_dir),
                                     filters_path=str(filters_path), n_samples=n_samples)
@@ -733,6 +719,12 @@ def run_matcha(
             for i, mol in enumerate(suppl):
                 if mol is None or i >= len(uid_data.get('sample_metrics', [])):
                     continue
+                if scorer_type.startswith("gnina"):
+                    try:
+                        uid_data['sample_metrics'][i]['gnina_score'] = get_composite_score(mol)
+                    except (KeyError, ValueError, TypeError):
+                        pass
+                    continue
                 for prop in ['minimizedAffinity', 'Affinity', 'minimizedCNNscore', 'CNNscore']:
                     if mol.HasProp(prop):
                         try:
@@ -741,7 +733,7 @@ def run_matcha(
                         except (ValueError, TypeError):
                             continue
 
-    def _rank_samples(sample_metrics: List[dict]) -> List[Tuple[int, dict]]:
+    def _rank_samples(sample_metrics: List[dict]) -> List[Tuple[int, dict, int]]:
         has_gnina = any('gnina_score' in s for s in sample_metrics)
         ranked_indices = sorted(
             range(len(sample_metrics)),
@@ -750,36 +742,47 @@ def run_matcha(
                 float(sample_metrics[i].get("gnina_score", float("inf"))) if has_gnina else 0,
             ),
         )
-        return [(rank, sample_metrics[i]) for rank, i in enumerate(ranked_indices, start=1)]
+        return [(rank, sample_metrics[i], i) for rank, i in enumerate(ranked_indices, start=1)]
 
-    def _save_all_poses_for_uid(metrics_data, uid, out_path, filter_non_physical: bool = True):
+    def _save_all_poses_for_uid(metrics_data, uid, out_path, best_path):
         if uid not in metrics_data:
             return [], 0, 0
-        sample_data = metrics_data[uid]
-        orig_mol = sample_data["orig_mol"]
-        ranked = _rank_samples(sample_data["sample_metrics"])
-        best_pb_count = max(int(s.get("posebusters_filters_passed_count_fast", 0)) for s in sample_data["sample_metrics"])
+        sample_metrics = metrics_data[uid]["sample_metrics"]
+        ranked = _rank_samples(sample_metrics)
+        has_gnina = any('gnina_score' in s for s in sample_metrics)
+        uid_real = uid.split("_mol")[0] if "_mol" in uid else uid
+        poses_source = sdf_scored / f"{uid_real}.sdf"
+        if not poses_source.exists():
+            poses_source = preds_root / dataset_name / "sdf_predictions" / f"{uid_real}.sdf"
 
-        # Optionally filter out poses failing PoseBusters fast checks
-        ranked_filtered = [(r, s) for r, s in ranked if not filter_non_physical or int(s.get("posebusters_filters_passed_count_fast", 0)) == best_pb_count]
-        ranked_to_use = ranked_filtered if ranked_filtered else ranked
+        mols = []
+        if poses_source.exists():
+            supplier = Chem.SDMolSupplier(str(poses_source), removeHs=False, sanitize=False)
+            mols = [Chem.Mol(mol) if mol is not None else None for mol in supplier]
+        else:
+            logger.warning(f"Failed to locate poses SDF for {uid_real} under {preds_root / dataset_name}")
 
-        writer = Chem.SDWriter(str(out_path))
-        writer.SetKekulize(False)
-        for rank, sample in ranked_to_use:
-            mol = copy.deepcopy(orig_mol)
-            conf = Chem.Conformer(orig_mol.GetNumAtoms())
-            for idx, (x, y, z) in enumerate(sample["pred_pos"]):
-                conf.SetAtomPosition(idx, (float(x), float(y), float(z)))
-            mol.RemoveAllConformers()
-            mol.AddConformer(conf, assignId=True)
-            mol.SetProp("_Name", f"{uid}_rank{rank}")
-            try:
-                writer.write(mol)
-            except Exception as exc:
-                logger.warning(f"Failed to write pose SDF for {uid} rank {rank}: {exc}")
-        writer.close()
-        return ranked_to_use, len(ranked_filtered), len(ranked)
+        ordered = []
+        for _rank, sample, idx in ranked:
+            if idx >= len(mols) or mols[idx] is None:
+                continue
+            mol = mols[idx]
+            n_passed = int(sample.get("posebusters_filters_passed_count_fast", 0))
+            score = float(sample.get("gnina_score", float("inf"))) if has_gnina else 0.0
+            mol.SetProp("posebusters_filters_passed_count", str(n_passed))
+            mol.SetProp("matcha_ranking_score", format(score, ".16g"))
+            ordered.append(mol)
+
+        for path, to_write in ((out_path, ordered), (best_path, ordered[:1])):
+            writer = Chem.SDWriter(str(path))
+            writer.SetKekulize(False)
+            for mol in to_write:
+                try:
+                    writer.write(mol)
+                except Exception as exc:
+                    logger.warning(f"Failed to write {path}: {exc}")
+            writer.close()
+        return ranked, len(ranked), len(ranked)
 
     def _get_best_sample_idx(pb_counts, gnina_scores=None):
         best_pb_count = max(pb_counts)
@@ -800,36 +803,15 @@ def run_matcha(
         best_idx = _get_best_sample_idx(pb_counts, gnina_scores)
         return pb_counts, gnina_scores, has_gnina, best_idx
 
-    def _write_best_pose_sdf(mdata, best_idx, uid_label, dest_path, scored_path=None):
-        if scored_path is not None and scored_path.exists():
-            shutil.copyfile(scored_path, dest_path)
-        else:
-            best_sample = mdata["sample_metrics"][best_idx]
-            orig_mol = mdata["orig_mol"]
-            writer = Chem.SDWriter(str(dest_path))
-            writer.SetKekulize(False)
-            mol = copy.deepcopy(orig_mol)
-            conf = Chem.Conformer(orig_mol.GetNumAtoms())
-            for idx, (x, y, z) in enumerate(best_sample["pred_pos"]):
-                conf.SetAtomPosition(idx, (float(x), float(y), float(z)))
-            mol.RemoveAllConformers()
-            mol.AddConformer(conf, assignId=True)
-            mol.SetProp("_Name", f"{uid_label}_best")
-            try:
-                writer.write(mol)
-            except Exception as exc:
-                logger.warning(f"Failed to write best pose SDF for {uid_label}: {exc}")
-            writer.close()
-
     def _format_pose_ranking_lines(ranked_samples, has_gnina):
         lines = []
         if has_gnina:
-            lines.append("  rank  affinity  pb  checks  buried_frac")
+            lines.append("  rank  score     pb  checks  buried_frac")
             lines.append("  -----------------------------------------")
         else:
             lines.append("  rank  pb  checks  buried_frac")
             lines.append("  ------------------------------")
-        for rank, sample in ranked_samples:
+        for rank, sample, _orig_idx in ranked_samples:
             pb_count = int(sample.get("posebusters_filters_passed_count_fast", 0))
             pb_flags = sample.get("posebusters_filters_fast", [])
             checks = "".join(
@@ -844,8 +826,8 @@ def run_matcha(
             except Exception:
                 buried_frac = " n/a"
             if has_gnina:
-                aff = f"{sample.get('gnina_score', float('inf')):>8.2f}"
-                lines.append(f"  {rank:<4}  {aff}  {pb_count}/4  {checks}   {buried_frac:>6}")
+                score = f"{sample.get('gnina_score', float('inf')):>8.2f}"
+                lines.append(f"  {rank:<4}  {score}  {pb_count}/4  {checks}   {buried_frac:>6}")
             else:
                 lines.append(f"  {rank:<4}  {pb_count}/4  {checks}   {buried_frac:>6}")
         lines.extend([
@@ -873,20 +855,19 @@ def run_matcha(
 
     def _format_summary_section(n_samples, scorer_type, scorer_used, scorer_name,
                                 pb_counts, gnina_scores, has_gnina, best_idx,
-                                kept_physical, total_samples, physical_only):
+                                saved_poses, total_samples):
         lines = [
             "[ SUMMARY ]",
             f"  Samples per ligand     : {n_samples}",
             f"  Scorer                 : {scorer_type}" + (f" ({scorer_name})" if scorer_used else ""),
         ]
         if has_gnina:
-            lines.append(f"  GNINA Affinity (kcal/mol): min={min(gnina_scores):.2f}, mean={float(np.mean(gnina_scores)):.2f}, max={max(gnina_scores):.2f}")
-        filter_warning = "  [WARNING: none passed, keeping originals]" if physical_only and kept_physical == 0 else ""
-        affinity_str = f", affinity={gnina_scores[best_idx]:.2f}" if has_gnina else ""
+            lines.append(f"  Scorer score           : min={min(gnina_scores):.2f}, mean={float(np.mean(gnina_scores)):.2f}, max={max(gnina_scores):.2f}")
+        score_str = f", score={gnina_scores[best_idx]:.2f}" if has_gnina else ""
         lines.extend([
             f"  PoseBusters checks     : min={min(pb_counts)}/4, max={max(pb_counts)}/4",
-            f"  Best sample            : rank={best_idx+1}, pb={pb_counts[best_idx]}/4{affinity_str}",
-            f"  Filtered poses (pb_4/4): kept {kept_physical}/{total_samples}{filter_warning}",
+            f"  Best sample            : rank={best_idx+1}, pb={pb_counts[best_idx]}/4{score_str}",
+            f"  Saved poses            : {saved_poses}/{total_samples}",
             "", "",
             "  PoseBusters checks (4 boolean tests):",
             "    1. not_too_far_away   : ligand is close to protein (distance check)",
@@ -909,10 +890,8 @@ def run_matcha(
         uid, mdata = next(iter(metrics.items()))
         pb_counts, gnina_scores, has_gnina, best_idx = _get_sample_stats(mdata["sample_metrics"])
 
-        scored_path = best_scored_dir / f"{run_name}.sdf" if scorer_used else None
-        _write_best_pose_sdf(mdata, best_idx, uid, resolved_out, scored_path=scored_path)
-
-        ranked_samples, kept_physical, total_samples = _save_all_poses_for_uid(metrics, uid, all_poses_dest, filter_non_physical=physical_only)
+        ranked_samples, saved_poses, total_samples = _save_all_poses_for_uid(
+            metrics, uid, all_poses_dest, resolved_out)
 
         end_time = datetime.now(timezone.utc)
         runtime = (end_time - start_time).total_seconds()
@@ -961,7 +940,7 @@ def run_matcha(
         log_lines.extend(_format_summary_section(
             n_samples, scorer_type, scorer_used, scorer_name,
             pb_counts, gnina_scores, has_gnina, best_idx,
-            kept_physical, total_samples, physical_only))
+            saved_poses, total_samples))
         log_lines.append("[ POSE RANKING ]")
         log_lines.extend(_format_pose_ranking_lines(ranked_samples, has_gnina))
 
@@ -987,7 +966,7 @@ def run_matcha(
         for line in _format_summary_section(
                 n_samples, scorer_type, scorer_used, scorer_name,
                 pb_counts, gnina_scores, has_gnina, best_idx,
-                kept_physical, total_samples, physical_only):
+                saved_poses, total_samples):
             console.print(line)
         console.print("[ POSE RANKING ]")
         for line in _format_pose_ranking_lines(ranked_samples, has_gnina):
@@ -1027,12 +1006,8 @@ def run_matcha(
         best_dest = best_dir / f"{mol_uid}.sdf"
         all_dest = all_dir / f"{mol_uid}_poses.sdf"
 
-        scored_path = best_scored_dir / f"{mol_uid}.sdf" if scorer_used else None
-        _write_best_pose_sdf(mdata, best_idx, mol_uid, best_dest, scored_path=scored_path)
-
-        ranked_samples, kept_physical, total_samples = _save_all_poses_for_uid(
-            metrics, metrics_key, all_dest, filter_non_physical=physical_only
-        )
+        ranked_samples, saved_poses, total_samples = _save_all_poses_for_uid(
+            metrics, metrics_key, all_dest, best_dest)
 
         ligand_input = (run_workdir / "work" / "datasets" / "any_conf" / mol_uid / f"{mol_uid}_ligand.sdf").resolve()
         per_log_path = per_log_dir / f"{mol_uid}.log"
@@ -1065,7 +1040,7 @@ def run_matcha(
         log_lines.extend(_format_summary_section(
             n_samples, scorer_type, scorer_used, scorer_name,
             pb_counts, gnina_scores, has_gnina, best_idx,
-            kept_physical, total_samples, physical_only))
+            saved_poses, total_samples))
         log_lines.append("[ POSE RANKING ]")
         log_lines.extend(_format_pose_ranking_lines(ranked_samples, has_gnina))
 
@@ -1137,7 +1112,7 @@ def run_matcha(
         pb_counts, gnina_scores, has_gnina, best_idx = _get_sample_stats(mdata["sample_metrics"])
         line = f"  {mol_uid}: pb={pb_counts[best_idx]}/4"
         if has_gnina:
-            line += f", affinity={gnina_scores[best_idx]:.2f}"
+            line += f", score={gnina_scores[best_idx]:.2f}"
         log_lines.append(line)
 
     log_lines.extend([

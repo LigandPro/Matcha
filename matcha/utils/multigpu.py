@@ -149,7 +149,7 @@ def build_shard_command(
     scorer_path: Optional[Path],
     scorer_minimize: bool,
     gnina_batch_mode: str,
-    physical_only: bool,
+    gnina_workers: int,
 ) -> list[str]:
     cmd: list[str] = [
         "uv",
@@ -175,6 +175,8 @@ def build_shard_command(
         scorer_type,
         "--gnina-batch-mode",
         gnina_batch_mode,
+        "--gnina-workers",
+        str(gnina_workers),
         "--overwrite",
         "--keep-workdir",
     ]
@@ -198,7 +200,6 @@ def build_shard_command(
     _append_optional_flag(cmd, pin_memory, "--pin-memory", "--no-pin-memory")
     _append_optional_flag(cmd, persistent_workers, "--persistent-workers", "--no-persistent-workers")
     cmd.append("--scorer-minimize" if scorer_minimize else "--no-scorer-minimize")
-    cmd.append("--physical-only" if physical_only else "--keep-all-poses")
     return cmd
 
 
@@ -229,7 +230,7 @@ def _make_shard_specs(
     scorer_path: Optional[Path],
     scorer_minimize: bool,
     gnina_batch_mode: str,
-    physical_only: bool,
+    gnina_workers: int,
 ) -> list[ShardSpec]:
     specs: list[ShardSpec] = []
     for gpu_id, shard_dir, ligand_count in zip(gpu_ids, shard_dirs, shard_counts):
@@ -263,7 +264,7 @@ def _make_shard_specs(
             scorer_path=scorer_path,
             scorer_minimize=scorer_minimize,
             gnina_batch_mode=gnina_batch_mode,
-            physical_only=physical_only,
+            gnina_workers=gnina_workers,
         )
         env = os.environ.copy()
         env["CUDA_VISIBLE_DEVICES"] = str(gpu_id)
@@ -558,7 +559,7 @@ def run_multigpu_batch(
     scorer_path: Optional[Path],
     scorer_minimize: bool,
     gnina_batch_mode: str,
-    physical_only: bool,
+    gnina_workers: int,
 ) -> dict:
     ligand_files = find_ligand_files(ligand_dir, recursive=recursive)
     sharded = shard_ligand_files(ligand_files, n_shards=len(gpu_ids))
@@ -591,7 +592,7 @@ def run_multigpu_batch(
         scorer_path=scorer_path,
         scorer_minimize=scorer_minimize,
         gnina_batch_mode=gnina_batch_mode,
-        physical_only=physical_only,
+        gnina_workers=gnina_workers,
     )
 
     repo_root = Path(__file__).resolve().parents[2]
