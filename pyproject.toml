@@ -8,6 +8,7 @@ license = { file = "LICENSE" }
 authors = [{ name = "Matcha authors" }]
 dependencies = [
     "biopython>=1.86",
+    "biotite>=1.6.0",
     "datamol>=0.12.5",
     "deli>=0.2.4",
     "huggingface-hub>=0.23",

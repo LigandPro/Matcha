@@ -437,7 +437,9 @@ def read_pdbbind_mols(pdbbind_dir, name, remove_hs=False):
     return ligs
 
 
-def read_molecule(molecule_file, sanitize=False, remove_hs=False, strict=False):
+def read_molecule(
+    molecule_file, sanitize=False, remove_hs=False, strict=False, restore_ccd_bonds=True
+):
     """
     Read a molecular structure from a file and optionally process it.
 
@@ -448,6 +450,8 @@ def read_molecule(molecule_file, sanitize=False, remove_hs=False, strict=False):
     molecule_file (str): Path to the molecular structure file. Supported formats are .mol2, .sdf, .pdbqt, and .pdb.
     sanitize (bool): If True, sanitize the molecule (default: False).
     remove_hs (bool): If True, remove hydrogen atoms from the molecule (default: False).
+    restore_ccd_bonds (bool): Restore CCD bond orders/charges for crystal PDB ligands.
+        Disable for aligned pose PDBs without CCD atom names.
 
     Returns:
     RDKit.Chem.Mol or None: The RDKit molecule object if the molecule is successfully read and processed, None otherwise.
@@ -474,8 +478,23 @@ def read_molecule(molecule_file, sanitize=False, remove_hs=False, strict=False):
             molecule_file, sanitize=False, removeHs=False)
         mol = supplier[0]
     elif molecule_file.endswith('.pdb'):
-        mol = Chem.MolFromPDBFile(
-            molecule_file, sanitize=False, removeHs=False)
+        mol = None
+        if restore_ccd_bonds:
+            from matcha.utils.pdb_ligand import load_pdb_rdkit_mol
+
+            try:
+                mol = load_pdb_rdkit_mol(molecule_file)
+                if sanitize:
+                    Chem.SanitizeMol(Chem.Mol(mol))
+            except Exception as exc:
+                logger.warning(
+                    f"CCD bond-order restoration failed for {molecule_file}: {exc}; "
+                    "falling back to MolFromPDBFile"
+                )
+                mol = None
+        if mol is None:
+            mol = Chem.MolFromPDBFile(
+                molecule_file, sanitize=False, removeHs=False)
     else:
         raise ValueError('Expect the format of the molecule_file to be '
                          'one of .mol2, .sdf, .pdbqt and .pdb, got {}'.format(molecule_file))
