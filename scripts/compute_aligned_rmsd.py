@@ -53,7 +53,8 @@ def process_single_prediction(ref_protein_path, ref_lig_path, pred_folder, uid, 
         else:
             aligned_ligand_pdb = pred_ligand_path
 
-        pred_mol = read_molecule(aligned_ligand_pdb)
+        # Aligned pose PDBs lack CCD atom names; crystal refs keep the default
+        pred_mol = read_molecule(aligned_ligand_pdb, restore_ccd_bonds=False)
         mol_true = read_molecule(ref_lig_path)
 
         try:
@@ -130,7 +131,7 @@ def process_single_prediction_pocket_alignment(ref_protein_path, ref_lig_path, p
         aligned_ligand_pdb = os.path.join(
             tmp_folder, f"aligned_ligand_{best_chain}.pdb")
 
-        pred_mol = read_molecule(aligned_ligand_pdb)
+        pred_mol = read_molecule(aligned_ligand_pdb, restore_ccd_bonds=False)
         mol_true = read_molecule(ref_lig_path)
 
         try:
