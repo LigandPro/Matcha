@@ -51,7 +51,7 @@ NOT_LIGAND = {
     "HEA", "SAM", "SAH", "NAP", "NAD", "NDP", "ATP", "ADP", "GDP", "GTP", "AMP",
     "ANP",
 }
-MUT_TOKEN = re.compile(r)\b([A-Z])(\d+)([A-Z])\b")
+MUT_TOKEN = re.compile(r"\b([A-Z])(\d+)([A-Z])\b")
 BOND_MAX = {"S": 2.05, "O": 1.70, "N": 1.75}   # ligand carbon to that element
 BOND_MIN = 1.40                                # below this is modelling overlap
 
