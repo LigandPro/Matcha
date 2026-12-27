@@ -1,0 +1,24 @@
+entry,list,scored_ligand,undeclared_substitution,pocket_undeclared,unrecorded_covalent,obsolete,note
+6E13,pdbbind_test,HKS,yes,yes,no,no,A11 GLY->ALA (conflict) 2.81 A from HKS
+6E3Z,pdbbind_test,HRV,yes,yes,no,no,C-4 ARG->THR (conflict) 3.3 A from HRV
+6GGB,pdbbind_test,EXQ,yes,yes,no,no,A220 TYR->CYS (engineered mutation) 3.1 A from EXQ; B220 TYR->CYS (engineered mutation) 3.2 A from EXQ
+6I9A,pdbbind_test,H8E,no,no,yes,no,"A/CYS477 SG to H8E CBN 2.004 A, no bond record; B/CYS477 SG to H8E CBN 2.025 A, no bond record"
+6MO0,pdbbind_test,JVJ,yes,yes,no,no,B1167 GLN->ASN (conflict) 4.92 A from JVJ
+6MO2,pdbbind_test,JVM,yes,yes,no,no,A1167 GLN->ASN (conflict) 4.96 A from JVM; B1167 GLN->ASN (conflict) 4.75 A from JVM
+6OIM,pdbbind_test,MOV,yes,yes,no,no,A12 GLY->CYS (variant) 1.81 A from MOV
+6P8X,pdbbind_test,O5V,yes,yes,no,no,A12 GLY->CYS (variant) 1.81 A from O5V; B12 GLY->CYS (variant) 1.81 A from O5V; C12 GLY->CYS (variant) 1.81 A from O5V; D12 GLY->CYS (variant) 1.81 A from O5V
+6P8Y,pdbbind_test,O5Y,yes,yes,no,no,A12 GLY->CYS (variant) 1.81 A from O5Y; B12 GLY->CYS (variant) 1.81 A from O5Y
+6P8Z,pdbbind_test,O5S,yes,yes,no,no,A12 GLY->CYS (variant) 1.81 A from O5S; B12 GLY->CYS (variant) 1.81 A from O5S
+6PGO,pdbbind_test,OJ1,yes,yes,no,no,A12 GLY->CYS (variant) 1.8 A from OJ1; B12 GLY->CYS (variant) 1.81 A from OJ1
+6PGP,pdbbind_test,OHY,yes,yes,no,no,A12 GLY->CYS (variant) 1.81 A from OHY; B12 GLY->CYS (variant) 1.81 A from OHY
+6S9W,pdbbind_test,L1Z,yes,no,yes,no,"A/CYS310 SG to L1Z CBL 1.83 A, no bond record"
+6S9X,pdbbind_test,L1W,yes,no,yes,no,"A/CYS310 SG to L1W CBL 1.827 A, no bond record"
+6UII,pdbbind_test,SS9,yes,yes,no,no,A307 TYR->PHE (conflict) 3.66 A from SS9
+6Z2C,posebusters_v2,Q5E,yes,yes,no,no,A68 SER->TRP (engineered mutation) 3.46 A from Q5E; A70 LEU->TRP (engineered mutation) 3.11 A from Q5E; A79 TRP->PHE (engineered mutation) 3.68 A from Q5E; A81 ARG->ASN (engineered mutation) 3.04 A from Q5E; A106 TYR->LEU (engineered mutation) 3.47 A from Q5E; A134 LYS->TYR (engineered mutation) 3.42 A from Q5E; B68 SER->TRP (engineered mutation) 3.4 A from Q5E; B70 LEU->TRP (engineered mutation) 3.13 A from Q5E; B79 TRP->PHE (engineered mutation) 3.82 A from Q5E; B81 ARG->ASN (engineered mutation) 3.14 A from Q5E; B103 LEU->GLN (engineered mutation) 2.92 A from Q5E; B106 TYR->LEU (engineered mutation) 3.6 A from Q5E; B134 LYS->TYR (engineered mutation) 3.42 A from Q5E; C68 SER->TRP (engineered mutation) 3.44 A from Q5E; C70 LEU->TRP (engineered mutation) 3.12 A from Q5E; C79 TRP->PHE (engineered mutation) 3.71 A from Q5E; C81 ARG->ASN (engineered mutation) 3.08 A from Q5E; C103 LEU->GLN (engineered mutation) 3.33 A from Q5E; C106 TYR->LEU (engineered mutation) 3.64 A from Q5E; C134 LYS->TYR (engineered mutation) 3.4 A from Q5E
+7D6O,posebusters_v2,MTE,no,no,no,yes,"withdrawn 16-AUG-23, no replacement"
+7MGY,posebusters_v2,ZD1,yes,yes,no,no,A279 VAL->SER (engineered mutation) 2.76 A from ZD1; B279 VAL->SER (engineered mutation) 2.69 A from ZD1
+7MMH,posebusters_v2,ZJY,yes,yes,no,no,A1159 CYS->SER (conflict) 4.86 A from ZJY
+7O0N,posebusters_v2,CDP,yes,yes,no,no,A93 GLU->ALA (engineered mutation) 3.03 A from CDP; B93 GLU->ALA (engineered mutation) 3.08 A from CDP
+7SCW,posebusters_v2,GSP,yes,yes,no,no,A118 CYS->SER (engineered mutation) 4.75 A from GSP
+7W05,posebusters_v2,GMP,yes,yes,no,no,A38 ASP->ASN (engineered mutation) 2.78 A from GMP; A93 ASP->ASN (engineered mutation) 2.84 A from GMP
+7WCF,posebusters_v2,ACP,yes,yes,no,no,A197 ASP->GLU (conflict) 4.15 A from ACP
